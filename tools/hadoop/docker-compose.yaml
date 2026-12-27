@@ -1,0 +1,89 @@
+# Apache Hadoop 3.4.3 — отдельная HDFS/YARN-лаборатория AccessDesk.
+#
+# Это НЕ часть кластера k3s и НЕ часть приложения AccessDesk: учебная
+# распределённая файловая система HDFS + планировщик YARN + MapReduce.
+# Живёт в Docker Compose на хосте WSL (там же, где Jenkins/Nexus/Zabbix).
+#
+# Запуск:  bash tools/hadoop/up.sh     (готовит каталоги data/ и ждёт готовности)
+# Демо:    bash tools/hadoop/demo.sh   (HDFS + WordCount на YARN)
+# Отказ:   bash tools/hadoop/ha-demo.sh (гасим один DataNode)
+# Стоп:    bash tools/hadoop/down.sh   (данные в data/ сохраняются)
+#
+# ВАЖНО: не запускай `docker compose up` руками до up.sh — up.sh создаёт
+# каталоги data/* с правами для пользователя hadoop (uid 1000) внутри образа.
+#
+# Порты (только 127.0.0.1 — снаружи хоста не видны):
+#   NameNode UI         http://localhost:9870
+#   ResourceManager UI  http://localhost:8088
+# Внутри сети контейнеров: namenode:8020 (RPC), resourcemanager:8032/8088 и т.д.
+
+name: accessdesk-hadoop
+
+x-hadoop-common: &hadoop-common
+  image: apache/hadoop:3.4.3
+  restart: "no"
+  env_file:
+    - hadoop.env
+
+services:
+  namenode:
+    <<: *hadoop-common
+    container_name: hadoop-namenode
+    hostname: namenode
+    command: ["hdfs", "namenode"]
+    environment:
+      # Каталог метаданных внутри bind-mount /data. Сначала /data/name НЕ
+      # существует -> starter.sh один раз выполнит `hdfs namenode -format`;
+      # на следующем старте каталог уже есть -> форматирования нет (кластерID
+      # сохраняется). Значение совпадает с HDFS-SITE.XML_dfs.namenode.name.dir.
+      ENSURE_NAMENODE_DIR: /data/name
+      HADOOP_HEAPSIZE_MAX: 384m
+    ports:
+      - "127.0.0.1:9870:9870"
+    volumes:
+      - ./data/namenode:/data
+      - ./sample:/samples:ro
+
+  datanode1:
+    <<: *hadoop-common
+    container_name: hadoop-datanode1
+    hostname: datanode1
+    command: ["hdfs", "datanode"]
+    environment:
+      HADOOP_HEAPSIZE_MAX: 256m
+    depends_on:
+      - namenode
+    volumes:
+      - ./data/datanode1:/data
+
+  datanode2:
+    <<: *hadoop-common
+    container_name: hadoop-datanode2
+    hostname: datanode2
+    command: ["hdfs", "datanode"]
+    environment:
+      HADOOP_HEAPSIZE_MAX: 256m
+    depends_on:
+      - namenode
+    volumes:
+      - ./data/datanode2:/data
+
+  resourcemanager:
+    <<: *hadoop-common
+    container_name: hadoop-resourcemanager
+    hostname: resourcemanager
+    command: ["yarn", "resourcemanager"]
+    environment:
+      HADOOP_HEAPSIZE_MAX: 320m
+    ports:
+      - "127.0.0.1:8088:8088"
+
+  nodemanager:
+    <<: *hadoop-common
+    container_name: hadoop-nodemanager
+    hostname: nodemanager
+    command: ["yarn", "nodemanager"]
+    environment:
+      HADOOP_HEAPSIZE_MAX: 384m
+    depends_on:
+      - resourcemanager
